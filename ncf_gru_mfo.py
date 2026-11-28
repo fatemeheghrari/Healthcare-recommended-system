@@ -1,5 +1,4 @@
 import os
-import time
 import contextlib
 import numpy as np
 import pandas as pd
@@ -30,8 +29,6 @@ def show_progress(current, total, bar_length=30):
     bar = "█" * filled + "░" * (bar_length - filled)
     print(f"\r[{bar}] {percent*100:5.1f}%", end="", flush=True)
 
-
-train_start_time = time.time()
 
 DATA_PATH = os.environ.get(
     "HEALTHCARE_IOT_CSV",
@@ -222,8 +219,8 @@ def build_normalized_features(df, feature_cols):
     return (raw - mean) / std
 
 
-def train_gru_scorer(features_np, X_train_np, num_services, num_epochs=100, batch_size=256,
-                      lr=1e-3, weight_decay=1e-5, log_every=10, inference_batch_size=512):
+def train_gru_scorer(features_np, X_train_np, num_services, num_epochs=100, batch_size=256, lr=1e-3, weight_decay=1e-5,
+                         log_every=10, inference_batch_size=512):
     n_users, n_features = features_np.shape
     model = GRUContentScorer(n_features, num_services).to(TORCH_DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
@@ -324,7 +321,7 @@ def diversity_batch(xp, item_vectors, sel_batch):
 
 
 def mfo_optimize_vectorized(xp, item_vectors, scores, true_row, candidate_idx, novelty_scores,
-                             Kmax, max_iter=30, n_moths=20):
+                            Kmax, max_iter=30, n_moths=20):
     dim = len(candidate_idx)
     moths = xp.random.rand(n_moths, dim).astype(xp.float32)
 
@@ -444,12 +441,8 @@ else:
 if GPU_AVAILABLE:
     cp.cuda.Stream.null.synchronize()
 
-train_duration = time.time() - train_start_time
-print(f"\nTraining time (data + NCF/GRU training + preparation): {train_duration:.4f} s")
-
 results = []
-print(f"\nRunning NCF + GRU + MFO (Dual-GPU async, leakage-free)...")
-test_start_time = time.time()
+print("\nRunning NCF + GRU + MFO (Dual-GPU async, leakage-free)...")
 
 if use_dual:
     users0 = list(range(0, num_test, 2))
@@ -482,8 +475,7 @@ else:
         if ctx:
             with ctx:
                 ranking, true_row = issue_user_computation(xp, data0, i, TOP_N, Kmax)
-                if GPU_AVAILABLE:
-                    xp.cuda.Stream.null.synchronize()
+                xp.cuda.Stream.null.synchronize()
                 results.extend(extract_metrics(xp, data0, i, ranking, true_row, K_values))
         else:
             ranking, true_row = issue_user_computation(xp, data0, i, TOP_N, Kmax)
@@ -494,10 +486,6 @@ if GPU_AVAILABLE:
     if use_dual:
         cp.cuda.Device(1).synchronize()
 
-test_end_time = time.time()
-test_duration = test_end_time - test_start_time
-avg_per_user = test_duration / max(num_test, 1)
-
 print("\n\nEvaluation Complete!")
 
 df_results = pd.DataFrame(
@@ -506,21 +494,10 @@ df_results = pd.DataFrame(
 )
 df_results = df_results.sort_values(["User", "K"]).reset_index(drop=True)
 
-print(f"\n=== NCF + GRU + MFO Dual-GPU Results (Leakage-Free) ===")
+print("\n=== NCF + GRU + MFO Dual-GPU Results (Leakage-Free) ===")
 metric_cols = ["Precision", "Recall", "F1", "NDCG", "Novelty", "Diversity"]
 print(df_results.groupby("K")[metric_cols].mean().round(4))
 
-total_duration = train_duration + test_duration
-print("\n" + "=" * 50)
-print("Runtime report")
-print("=" * 50)
-print(f"Mode                          : {'Dual-GPU (async)' if use_dual else 'Single device'}")
-print("Content scorer architecture   : GRU")
-print(f"Training (NCF + scorer + prep): {train_duration:.4f} s")
-print(f"Testing / evaluation          : {test_duration:.4f} s")
-print(f"Avg time per user (test)      : {avg_per_user*1000:.2f} ms")
-print(f"Total                         : {total_duration:.4f} s")
-print("=" * 50)
-
-df_results.to_csv("ncf_gru+mfo_results_dual_gpu.csv", index=False)
-print("\nResults saved to 'ncf_gru+mfo_results_dual_gpu.csv'.")
+out_name = "ncf_gru+mfo_results_dual_gpu.csv"
+df_results.to_csv(out_name, index=False)
+print(f"\nResults saved to '{out_name}'.")
