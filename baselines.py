@@ -1,5 +1,4 @@
 import os
-import time
 import random
 import numpy as np
 import pandas as pd
@@ -157,13 +156,10 @@ def diversity_batch(sel_b):
 METRIC_COLS = ["Precision", "Recall", "F1", "NDCG", "Novelty", "Diversity"]
 
 
-def evaluate_and_save(predict_fn, model_label, out_csv, train_duration):
-    t0 = time.time()
+def evaluate_and_save(predict_fn, model_label, out_csv):
     scores = np.array(predict_fn(), dtype=np.float32)
     scores[X_train_np == 1] = -np.inf
     ranking_full = np.argsort(-scores, axis=1)[:, :max(K_VALUES)]
-    test_duration = time.time() - t0
-    avg_per_user = test_duration / max(num_users, 1)
 
     frames = []
     for K in K_VALUES:
@@ -184,13 +180,9 @@ def evaluate_and_save(predict_fn, model_label, out_csv, train_duration):
     per_k = df_results.groupby("K")[METRIC_COLS].mean().round(4)
     print(f"\n--- Results for {model_label} (average per K) ---")
     print(per_k)
-    print(f"Train: {train_duration:.4f}s | Test (inference+ranking): {test_duration:.4f}s | "
-          f"Avg/user: {avg_per_user * 1000:.3f}ms")
     print(f"Saved to '{out_csv}'")
 
-    timing = {"Model": model_label, "Train_Time_s": train_duration,
-              "Test_Time_s": test_duration, "Avg_User_Time_ms": avg_per_user * 1000}
-    return df_results, timing
+    return df_results
 
 
 def train_item_cf():
@@ -400,29 +392,24 @@ if __name__ == "__main__":
          "baseline_deepfm_results.csv"),
     ]
 
-    all_results, all_timing = [], []
+    all_results = []
     for idx, (label, title, trainer, out_csv) in enumerate(models, start=1):
         print("\n" + "#" * 60)
         print(f"### Model {idx}/{len(models)}: {title}")
         print("#" * 60)
         set_seed()
-        t0 = time.time()
         predict_fn = trainer()
-        train_time = time.time() - t0
-        print(f"{label} training time: {train_time:.4f} seconds")
-        res, timing = evaluate_and_save(predict_fn, label, out_csv, train_time)
+        res = evaluate_and_save(predict_fn, label, out_csv)
         all_results.append(res)
-        all_timing.append(timing)
 
     combined = pd.concat(all_results, ignore_index=True)
     combined.to_csv("all_models_results.csv", index=False)
 
     summary = combined.groupby(["Model", "K"])[METRIC_COLS].mean().round(4)
     summary.to_csv("all_models_summary.csv")
-    pd.DataFrame(all_timing).round(4).to_csv("all_models_timing.csv", index=False)
 
     print("\n" + "=" * 70)
     print("=== Results per model and K ===")
     print("=" * 70)
     print(summary)
-    print("\nSaved: all_models_results.csv, all_models_summary.csv, all_models_timing.csv")
+    print("\nSaved: all_models_results.csv, all_models_summary.csv")
